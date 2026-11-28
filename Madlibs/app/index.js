@@ -5,12 +5,24 @@ import { useRouter } from 'expo-router';
 import Styles from '../styles/page-styles';
 import TEMPLATES from '../data/templates';
 import { useGame } from '../lib/game-context';
-import { blankCount, getTemplate, pickRandomTemplateId } from '../lib/story';
+import { blankCount, pickRandomTemplateId } from '../lib/story';
+import { mergeTemplates } from '../lib/custom-templates';
 import { answeredCount, continueHref, continueTarget, historyHref, historyPreview } from '../lib/persistence';
 
 export default function Page() {
     const router = useRouter();
-    const { startGame, ready, templateId, answers, history, reset, clearHistory } = useGame();
+    const {
+        startGame,
+        ready,
+        templateId,
+        answers,
+        history,
+        reset,
+        clearHistory,
+        customTemplates,
+        lookupTemplate,
+        removeCustomTemplate,
+    } = useGame();
     const [lastPickedId, setLastPickedId] = useState(null);
 
     function handlePick(id) {
@@ -20,7 +32,7 @@ export default function Page() {
     }
 
     function handleSurprise() {
-        const id = pickRandomTemplateId(TEMPLATES, lastPickedId);
+        const id = pickRandomTemplateId(mergeTemplates(TEMPLATES, customTemplates), lastPickedId);
         if (!id) return; // nothing to play; no crash, no nav
         handlePick(id);
     }
@@ -28,7 +40,7 @@ export default function Page() {
     // Only offer "Continue" once hydration has resolved, the saved
     // templateId still points at a real template, and at least one blank
     // has an answer -- a picked-but-untouched template doesn't get a card.
-    const continueTemplate = ready ? getTemplate(templateId) : undefined;
+    const continueTemplate = ready ? lookupTemplate(templateId) : undefined;
     const target = continueTemplate ? continueTarget(continueTemplate, answers) : null;
 
     function handleContinue() {
@@ -60,6 +72,10 @@ export default function Page() {
         confirmThen('Discard this story?', 'Your words so far will be lost.', 'Discard', reset);
     }
 
+    function handleDeleteCustom(id) {
+        confirmThen('Delete this story?', "This can't be undone.", 'Delete', () => removeCustomTemplate(id));
+    }
+
     return (
         <ScrollView contentContainerStyle={Styles.screen}>
             <Text style={Styles.title}>Mad Libs</Text>
@@ -88,6 +104,11 @@ export default function Page() {
             <Pressable style={Styles.surpriseButton} onPress={handleSurprise}>
                 <Text style={Styles.surpriseButtonText}>Surprise me</Text>
             </Pressable>
+            <View style={Styles.buttonRow}>
+                <Pressable style={Styles.button} onPress={() => router.push('/create')}>
+                    <Text style={Styles.buttonText}>Write your own story</Text>
+                </Pressable>
+            </View>
             {TEMPLATES.map((template) => (
                 <Pressable
                     key={template.id}
@@ -98,6 +119,29 @@ export default function Page() {
                     <Text style={Styles.cardMeta}>{blankCount(template)} blanks</Text>
                 </Pressable>
             ))}
+
+            {ready && customTemplates.length > 0 ? (
+                <View>
+                    <Text style={Styles.sectionHeading}>My stories</Text>
+                    {customTemplates.map((template) => (
+                        <View key={template.id} style={Styles.card}>
+                            <Text style={Styles.cardTitle}>{template.title}</Text>
+                            <Text style={Styles.cardMeta}>{blankCount(template)} blanks</Text>
+                            <View style={Styles.buttonRow}>
+                                <Pressable style={Styles.button} onPress={() => handlePick(template.id)}>
+                                    <Text style={Styles.buttonText}>Play</Text>
+                                </Pressable>
+                                <Pressable
+                                    style={Styles.secondaryButton}
+                                    onPress={() => handleDeleteCustom(template.id)}
+                                >
+                                    <Text style={Styles.secondaryButtonText}>Delete</Text>
+                                </Pressable>
+                            </View>
+                        </View>
+                    ))}
+                </View>
+            ) : null}
 
             {ready && history.length > 0 ? (
                 <View>

@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
 import { Link, useLocalSearchParams, useRouter } from 'expo-router';
 import Styles from '../../styles/page-styles';
-import { getTemplate, validateWord, isComplete } from '../../lib/story';
+import { validateWord, isComplete } from '../../lib/story';
 import { useGame } from '../../lib/game-context';
 
 export default function PlayScreen() {
@@ -16,8 +16,8 @@ export default function PlayScreen() {
     const resume = Array.isArray(params.resume) ? params.resume[0] : params.resume;
     const blankParam = Array.isArray(params.blank) ? params.blank[0] : params.blank;
     const router = useRouter();
-    const { answers, setAnswer, startGame, resumeGame, completeGame } = useGame();
-    const template = getTemplate(id);
+    const { answers, setAnswer, startGame, resumeGame, completeGame, lookupTemplate, ready } = useGame();
+    const template = lookupTemplate(id);
 
     const [index, setIndex] = useState(0);
     const [draft, setDraft] = useState('');
@@ -42,10 +42,23 @@ export default function PlayScreen() {
             }
             setError(null);
         }
+        // Boolean(template) re-runs this once a custom template (loaded
+        // async from storage) becomes available, so a direct link/resume
+        // to a custom story still starts/resumes it instead of silently
+        // no-oping on the first render where it isn't loaded yet.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [id, resume, blankParam]);
+    }, [id, resume, blankParam, Boolean(template)]);
 
     if (!template || !Array.isArray(template.blanks) || template.blanks.length === 0) {
+        // Custom templates load async; don't flash "not found" while that's
+        // still in flight -- only built-ins resolve synchronously anyway.
+        if (!ready) {
+            return (
+                <View style={Styles.screen}>
+                    <Text style={Styles.title}>Loading…</Text>
+                </View>
+            );
+        }
         return (
             <View style={Styles.screen}>
                 <Text style={Styles.title}>Story not found</Text>

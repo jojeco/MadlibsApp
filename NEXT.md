@@ -79,3 +79,37 @@
   was deliberately skipped: the bug window was effectively one commit, and a text-based "contains
   ___" filter would risk false positives since a player can legitimately type the literal string
   "___" as an answer -- `validateWord` in `lib/story.js` doesn't special-case it.
+- Added a custom story builder: `/create` lets a player write their own Mad Libs story with
+  `[noun]`-style blanks, save it on the device, and play it exactly like a built-in one. A custom
+  story is parsed by `parseStorySource()` in the new `Madlibs/lib/custom-templates.js` into the
+  same `{id, title, blanks, parts}` shape as `data/templates.js`, so the wizard, result screen,
+  history, remix, share, and "Surprise me" all handle it unchanged. Custom templates are stored
+  under `madlibs:custom-templates:v1` (`loadCustomTemplates`/`saveCustomTemplates` in
+  `lib/persistence.js`, following the same parser-injected, zero-import pattern as
+  `loadGame`/`saveGame`), capped at 50 (newest kept -- same "slice from the front" rule as
+  `HISTORY_LIMIT`). `lookupTemplate()` in `lib/game-context.js` checks built-in templates first,
+  then custom ones, and every screen that used to import the static `getTemplate` now goes
+  through it instead. The home screen's "My stories" section lists custom templates with
+  Play/Delete. Covered by 22 new cases in `npm run check`
+  (`scripts/check-persistence.mjs`) -- parse success/errors, the "A"/"An" label rule, a
+  parts-render-back-to-source roundtrip, `parseCustomTemplates` corruption handling and the
+  50-cap, `mergeTemplates` collision handling, and `createGameStore`'s custom-template load/save
+  round trip plus its read-failure fallback.
+- The in-progress-game load order changed to fix a bug this would otherwise have introduced:
+  `GameProvider`'s hydration effect now loads custom templates *before* calling `loadGame`, and
+  passes `loadGame` a lookup that includes them -- otherwise an unfinished game on a custom story
+  would have been silently dropped on relaunch (the old code only knew about built-in templates
+  at load time). `app/play/[id].js`'s mount effect also gained `Boolean(template)` in its
+  dependency array so a direct link/resume to a custom story still starts/resumes it once the
+  async load resolves, and shows "Loading…" instead of "Story not found" while `ready` is still
+  false. This was verified by code trace only (no device/simulator available in this environment
+  to drive an actual app relaunch) -- worth a manual spot-check on a real device/simulator before
+  relying on it.
+- Follow-up: editing a saved custom story's title/text isn't supported yet -- only delete, or
+  "Save" a new one. The builder screen has everything needed (`parseStorySource` is pure); the
+  missing piece is a way to open `/create` pre-filled from an existing custom template and have
+  "Save" overwrite its id (currently `addCustomTemplate` always prepends a new entry) rather than
+  adding a duplicate.
+- Follow-up: there's no way to export/share a custom story's *source* (title + bracketed text) so
+  someone else could import it elsewhere -- only the finished, filled-in story can be shared
+  (same `Share` action every template already has).

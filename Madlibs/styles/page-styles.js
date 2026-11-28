@@ -65,6 +65,17 @@ const styles = StyleSheet.create({
     inputError: {
         borderColor: '#d33',
     },
+    multilineInput: {
+        borderWidth: 1,
+        borderColor: '#ccc',
+        borderRadius: 8,
+        padding: 12,
+        fontSize: 16,
+        marginTop: 12,
+        marginBottom: 4,
+        minHeight: 120,
+        textAlignVertical: 'top',
+    },
     errorText: {
         color: '#d33',
         fontSize: 13,

@@ -5,13 +5,13 @@
 import { Pressable, ScrollView, Share, Text, View } from 'react-native';
 import { Link, useRouter } from 'expo-router';
 import Styles from '../styles/page-styles';
-import { blankIndexForKey, buildShareText, buildStory, getTemplate } from '../lib/story';
+import { blankIndexForKey, buildShareText, buildStory } from '../lib/story';
 import { useGame } from '../lib/game-context';
 
 export default function Page() {
     const router = useRouter();
-    const { templateId, answers, reset } = useGame();
-    const template = getTemplate(templateId);
+    const { templateId, answers, reset, lookupTemplate } = useGame();
+    const template = lookupTemplate(templateId);
 
     if (!template) {
         return (

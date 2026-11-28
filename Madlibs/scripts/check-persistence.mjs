@@ -44,6 +44,7 @@ function makeFakeBackend() {
 
 async function main() {
     const persistence = await load('../lib/persistence.js');
+    const customTemplatesModule = await load('../lib/custom-templates.js');
     const templatesModule = await load('../data/templates.js');
     const TEMPLATES = templatesModule.default;
 
@@ -70,10 +71,28 @@ async function main() {
         historyAnswers,
         HISTORY_ENTRY_VERSION,
         HISTORY_KEY,
+        CUSTOM_TEMPLATES_KEY,
     } = persistence;
+
+    const {
+        parseStorySource,
+        isCustomTemplateId,
+        serializeCustomTemplates,
+        parseCustomTemplates,
+        mergeTemplates,
+        CUSTOM_TEMPLATE_LIMIT,
+    } = customTemplatesModule;
 
     function getTemplate(id) {
         return TEMPLATES.find((t) => t.id === id);
+    }
+
+    // Mirrors buildStory + storyToText from lib/story.js (see fakeRenderText
+    // above for why this harness can't import story.js directly) -- used to
+    // verify a custom template's `parts` render back to the original source
+    // with answers substituted in for the blanks.
+    function renderParts(t, answers) {
+        return t.parts.map((part) => (typeof part === 'string' ? part : answers[part.blank])).join('');
     }
 
     const template = getTemplate('space-vacation'); // 6 blanks: b1..b6
@@ -615,6 +634,180 @@ async function main() {
             assert.deepEqual(loadedV2, v2);
             assert.deepEqual(loadedLegacy, legacy);
             assert.ok(!('answers' in loadedLegacy));
+        });
+    })();
+
+    // -- parseStorySource ---------------------------------------------------
+    test('parseStorySource: single blank parses with a generated id', () => {
+        const result = parseStorySource('My Story', 'I went to [place].', () => 'fixed1');
+        assert.equal(result.ok, true);
+        assert.equal(result.template.id, 'custom-fixed1');
+        assert.equal(result.template.title, 'My Story');
+        assert.equal(result.template.blanks.length, 1);
+        assert.equal(result.template.blanks[0].type, 'place');
+        assert.deepEqual(result.template.parts, ['I went to ', { blank: 'b1' }, '.']);
+    });
+
+    test('parseStorySource: multiple blanks get sequential keys in order', () => {
+        const result = parseStorySource(
+            'Trip',
+            'I went to [place] with my [adjective] [noun].',
+            () => 'fixed2'
+        );
+        assert.equal(result.ok, true);
+        assert.deepEqual(result.template.blanks.map((b) => b.key), ['b1', 'b2', 'b3']);
+        assert.deepEqual(result.template.blanks.map((b) => b.type), ['place', 'adjective', 'noun']);
+    });
+
+    test('parseStorySource: "A"/"An" label generation', () => {
+        const result = parseStorySource('T', '[place] and [adjective] and [umbrella].', () => 'id');
+        assert.equal(result.ok, true);
+        assert.equal(result.template.blanks[0].label, 'A place');
+        assert.equal(result.template.blanks[1].label, 'An adjective');
+        assert.equal(result.template.blanks[2].label, 'An umbrella');
+    });
+
+    test('parseStorySource: title must be 1-40 chars after trim', () => {
+        assert.equal(parseStorySource('   ', '[noun]').ok, false);
+        assert.equal(parseStorySource('x'.repeat(41), '[noun]').ok, false);
+        assert.equal(parseStorySource('x'.repeat(40), '[noun]').ok, true);
+    });
+
+    test('parseStorySource: story text max 1000 chars', () => {
+        const longStory = `${'x'.repeat(995)}[noun]`; // 1001 chars
+        assert.equal(parseStorySource('T', longStory).ok, false);
+        assert.equal(parseStorySource('T', longStory.slice(0, 1000 - 6) + '[noun]').ok, true);
+    });
+
+    test('parseStorySource: at least 1 blank required', () => {
+        const result = parseStorySource('T', 'no blanks here');
+        assert.equal(result.ok, false);
+        assert.match(result.error, /at least one blank/);
+    });
+
+    test('parseStorySource: at most 20 blanks', () => {
+        const ok20 = Array.from({ length: 20 }, () => '[n]').join(' ');
+        assert.equal(parseStorySource('T', ok20).ok, true);
+        const bad21 = Array.from({ length: 21 }, () => '[n]').join(' ');
+        const result = parseStorySource('T', bad21);
+        assert.equal(result.ok, false);
+        assert.match(result.error, /at most 20/);
+    });
+
+    test('parseStorySource: empty blank [] is an error', () => {
+        const result = parseStorySource('T', 'a [] b');
+        assert.equal(result.ok, false);
+        assert.match(result.error, /cannot be empty/);
+    });
+
+    test('parseStorySource: unclosed [ is an error', () => {
+        const result = parseStorySource('T', 'a [noun b');
+        assert.equal(result.ok, false);
+        assert.match(result.error, /matching/);
+    });
+
+    test('parseStorySource: nested [ is an error', () => {
+        const result = parseStorySource('T', 'a [no[un] b');
+        assert.equal(result.ok, false);
+        assert.match(result.error, /nested/);
+    });
+
+    test('parseStorySource: blank type over 20 chars is an error', () => {
+        const result = parseStorySource('T', `[${'x'.repeat(21)}]`);
+        assert.equal(result.ok, false);
+        assert.match(result.error, /20 characters/);
+    });
+
+    test('parseStorySource: blank type of exactly 20 chars is fine', () => {
+        assert.equal(parseStorySource('T', `[${'x'.repeat(20)}]`).ok, true);
+    });
+
+    test('parseStorySource: parts render back to the source with answers filled in (roundtrip)', () => {
+        const source = 'I went to [place] with my [adjective] [noun].';
+        const result = parseStorySource('Trip', source, () => 'id');
+        assert.equal(result.ok, true);
+        const answers = { b1: 'Paris', b2: 'big', b3: 'dog' };
+        const rendered = renderParts(result.template, answers);
+        assert.equal(rendered, 'I went to Paris with my big dog.');
+    });
+
+    // -- isCustomTemplateId ---------------------------------------------------
+    test('isCustomTemplateId: true only for the custom- prefix', () => {
+        assert.equal(isCustomTemplateId('custom-abc'), true);
+        assert.equal(isCustomTemplateId('space-vacation'), false);
+        assert.equal(isCustomTemplateId(null), false);
+        assert.equal(isCustomTemplateId(42), false);
+    });
+
+    // -- parseCustomTemplates -------------------------------------------------
+    const goodCustom = parseStorySource('Trip', 'I went to [place].', () => 'good1').template;
+
+    test('parseCustomTemplates: corrupt JSON gives []', () => {
+        assert.deepEqual(parseCustomTemplates('{not json'), []);
+    });
+
+    test('parseCustomTemplates: non-array JSON gives []', () => {
+        assert.deepEqual(parseCustomTemplates(JSON.stringify({ a: 1 })), []);
+    });
+
+    test('parseCustomTemplates: a malformed entry inside an otherwise-good list is dropped, the rest kept', () => {
+        const malformed = { id: 'custom-bad', title: 'Bad', blanks: [{ key: 'b1', type: 'noun', label: 'A noun', example: '' }], parts: [] }; // part never references b1
+        const list = [goodCustom, malformed];
+        const result = parseCustomTemplates(JSON.stringify(list));
+        assert.equal(result.length, 1);
+        assert.equal(result[0].id, goodCustom.id);
+    });
+
+    test('parseCustomTemplates: wrong id prefix is dropped', () => {
+        const wrongPrefix = { ...goodCustom, id: 'space-vacation-fake' };
+        const result = parseCustomTemplates(JSON.stringify([wrongPrefix]));
+        assert.equal(result.length, 0);
+    });
+
+    test('parseCustomTemplates: caps at 50, keeping the front (newest) entries', () => {
+        const many = Array.from({ length: 60 }, (_, i) => ({
+            ...goodCustom,
+            id: `custom-${i}`,
+        }));
+        const result = parseCustomTemplates(JSON.stringify(many));
+        assert.equal(result.length, CUSTOM_TEMPLATE_LIMIT);
+        assert.equal(result[0].id, 'custom-0');
+        assert.equal(result[49].id, 'custom-49');
+    });
+
+    // -- mergeTemplates ---------------------------------------------------
+    test('mergeTemplates: built-in first, then custom, built-in wins a collision', () => {
+        const colliding = { ...goodCustom, id: 'space-vacation' };
+        const result = mergeTemplates(TEMPLATES, [goodCustom, colliding]);
+        assert.equal(result.length, TEMPLATES.length + 1);
+        assert.equal(result.find((t) => t.id === 'space-vacation'), TEMPLATES.find((t) => t.id === 'space-vacation'));
+        assert.ok(result.some((t) => t.id === goodCustom.id));
+    });
+
+    // -- createGameStore: custom templates -----------------------------------
+    await (async () => {
+        const backend = makeFakeBackend();
+        const store = createGameStore(backend);
+        await store.saveCustomTemplates(serializeCustomTemplates([goodCustom]));
+        const loaded = await store.loadCustomTemplates(parseCustomTemplates);
+        test('createGameStore: saveCustomTemplates then loadCustomTemplates round trip', () => {
+            assert.deepEqual(loaded, [goodCustom]);
+            assert.equal(backend.store.get(CUSTOM_TEMPLATES_KEY), serializeCustomTemplates([goodCustom]));
+        });
+    })();
+
+    await (async () => {
+        const backend = {
+            getItem: async () => {
+                throw new Error('boom');
+            },
+            setItem: async () => {},
+            removeItem: async () => {},
+        };
+        const store = createGameStore(backend);
+        const loaded = await store.loadCustomTemplates(parseCustomTemplates);
+        test('createGameStore: loadCustomTemplates falls back to [] on a read failure', () => {
+            assert.deepEqual(loaded, []);
         });
     })();
 

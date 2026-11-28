@@ -9,7 +9,7 @@ import { Alert, Platform, Pressable, ScrollView, Share, Text, View } from 'react
 import { Link, useLocalSearchParams, useRouter } from 'expo-router';
 import Styles from '../../styles/page-styles';
 import { answeredCount, findHistoryEntry, historyAnswers, historyShareText, normalizeParam } from '../../lib/persistence';
-import { buildStory, getTemplate, storyToText } from '../../lib/story';
+import { buildStory, storyToText } from '../../lib/story';
 import { useGame } from '../../lib/game-context';
 
 export default function HistoryDetailScreen() {
@@ -34,6 +34,7 @@ export default function HistoryDetailScreen() {
         remixGame,
         templateId: activeTemplateId,
         answers: activeAnswers,
+        lookupTemplate,
     } = useGame();
 
     if (!ready) {
@@ -57,7 +58,7 @@ export default function HistoryDetailScreen() {
         );
     }
 
-    const template = getTemplate(entry.templateId);
+    const template = lookupTemplate(entry.templateId);
     const savedAnswers = template
         ? historyAnswers(entry, template, (t, a) => storyToText(buildStory(t, a)))
         : null;
@@ -90,7 +91,7 @@ export default function HistoryDetailScreen() {
     // there's an unfinished story sitting in it -- same Alert/window.confirm
     // pattern as handleDelete.
     function handleRemix() {
-        const activeTemplate = activeTemplateId ? getTemplate(activeTemplateId) : null;
+        const activeTemplate = activeTemplateId ? lookupTemplate(activeTemplateId) : null;
         // A fully answered game is already saved in history, so only a
         // partly filled one counts as unfinished work to lose.
         const filled = answeredCount(activeTemplate, activeAnswers);

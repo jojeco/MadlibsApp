@@ -14,6 +14,7 @@ export default function RootLayout() {
                 <Stack.Screen name="play/[id]" options={{ title: 'Fill in the Blanks' }} />
                 <Stack.Screen name="page2" options={{ title: 'Your Story' }} />
                 <Stack.Screen name="history/[gameId]" options={{ title: 'Saved Story' }} />
+                <Stack.Screen name="create" options={{ title: 'Write a Story' }} />
             </Stack>
         </GameProvider>
     );

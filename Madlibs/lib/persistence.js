@@ -10,6 +10,7 @@
 
 export const GAME_KEY = 'madlibs:game:v1';
 export const HISTORY_KEY = 'madlibs:history:v1';
+export const CUSTOM_TEMPLATES_KEY = 'madlibs:custom-templates:v1';
 export const SNAPSHOT_VERSION = 1;
 export const HISTORY_LIMIT = 10;
 export const HISTORY_ENTRY_VERSION = 2;
@@ -312,5 +313,20 @@ export function createGameStore(backend) {
         return enqueueWrite(() => backend.setItem(HISTORY_KEY, serializeHistory(list)));
     }
 
-    return { loadGame, saveGame, clearGame, loadHistory, saveHistory };
+    // Custom templates follow the exact same shape as loadGame/saveGame
+    // above, except the parser is passed in rather than hardcoded: this
+    // module has zero imports, so it can't import parseCustomTemplates
+    // itself (see lib/custom-templates.js).
+    function loadCustomTemplates(parse) {
+        return Promise.resolve()
+            .then(() => backend.getItem(CUSTOM_TEMPLATES_KEY))
+            .then((raw) => parse(raw))
+            .catch(() => []);
+    }
+
+    function saveCustomTemplates(serialized) {
+        return enqueueWrite(() => backend.setItem(CUSTOM_TEMPLATES_KEY, serialized));
+    }
+
+    return { loadGame, saveGame, clearGame, loadHistory, saveHistory, loadCustomTemplates, saveCustomTemplates };
 }

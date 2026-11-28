@@ -11,6 +11,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { addToHistory, makeHistoryEntry, newGameId, removeFromHistory } from './persistence';
+import { CUSTOM_TEMPLATE_LIMIT, parseCustomTemplates, serializeCustomTemplates } from './custom-templates';
 import { gameStore } from './storage';
 import { buildStory, getTemplate, isComplete, storyToText } from './story';
 
@@ -21,19 +22,40 @@ export function GameProvider({ children }) {
     const [templateId, setTemplateId] = useState(null);
     const [answers, setAnswers] = useState({});
     const [history, setHistory] = useState([]);
+    const [customTemplates, setCustomTemplates] = useState([]);
     const [ready, setReady] = useState(false);
     const touchedRef = useRef(false);
 
-    // Hydrate the saved game and history once on mount. If the player does
-    // anything (setAnswer/startGame/resumeGame/reset) before this resolves,
-    // touchedRef flips true and the loaded game snapshot is thrown away so
-    // the player's live action wins -- the loaded history is still applied.
+    // Checks built-in templates first, then custom ones, so every screen
+    // that plays, shares, or resumes a template can treat the two
+    // identically.
+    const lookupTemplate = useCallback(
+        (id) => getTemplate(id) || customTemplates.find((t) => t.id === id),
+        [customTemplates]
+    );
+
+    // Hydrate custom templates first, then the saved game and history. The
+    // in-progress game is only loaded once custom templates are in hand
+    // (via `lookup` below) so an unfinished game on a custom story isn't
+    // dropped just because its template hadn't loaded yet. If the player
+    // does anything (setAnswer/startGame/resumeGame/reset) before this
+    // resolves, touchedRef flips true and the loaded game snapshot is
+    // thrown away so the player's live action wins -- the loaded history
+    // and custom templates are still applied either way.
     useEffect(() => {
         let cancelled = false;
 
-        Promise.all([gameStore.loadGame(getTemplate), gameStore.loadHistory()])
-            .then(([snapshot, loadedHistory]) => {
-                if (cancelled) return;
+        gameStore
+            .loadCustomTemplates(parseCustomTemplates)
+            .then((loadedCustom) => {
+                if (cancelled) return null;
+                setCustomTemplates(loadedCustom);
+                const lookup = (id) => getTemplate(id) || loadedCustom.find((t) => t.id === id);
+                return Promise.all([gameStore.loadGame(lookup), gameStore.loadHistory()]);
+            })
+            .then((result) => {
+                if (cancelled || !result) return;
+                const [snapshot, loadedHistory] = result;
                 setHistory(loadedHistory);
                 if (!touchedRef.current && snapshot) {
                     setGameId(snapshot.gameId);
@@ -42,8 +64,9 @@ export function GameProvider({ children }) {
                 }
             })
             .catch(() => {
-                // loadGame/loadHistory already swallow storage errors; this is
-                // a last-resort guard so hydration can never leave `ready` false.
+                // loadGame/loadHistory/loadCustomTemplates already swallow
+                // storage errors; this is a last-resort guard so hydration
+                // can never leave `ready` false.
             })
             .finally(() => {
                 if (!cancelled) setReady(true);
@@ -71,6 +94,12 @@ export function GameProvider({ children }) {
         if (!ready) return;
         gameStore.saveHistory(history);
     }, [ready, history]);
+
+    // Save custom templates whenever they change, once hydration has resolved.
+    useEffect(() => {
+        if (!ready) return;
+        gameStore.saveCustomTemplates(serializeCustomTemplates(customTemplates));
+    }, [ready, customTemplates]);
 
     const setAnswer = useCallback((key, value) => {
         touchedRef.current = true;
@@ -103,7 +132,7 @@ export function GameProvider({ children }) {
     // yet at the point handleNext calls this.
     const completeGame = useCallback(
         (finalAnswers) => {
-            const template = getTemplate(templateId);
+            const template = lookupTemplate(templateId);
             // History must never store a story with unfilled '___' blanks, regardless of what the caller already checked.
             if (!template || !isComplete(template, finalAnswers)) return;
             const text = storyToText(buildStory(template, finalAnswers));
@@ -120,11 +149,21 @@ export function GameProvider({ children }) {
                 )
             );
         },
-        [gameId, templateId]
+        [gameId, templateId, lookupTemplate]
     );
 
     const clearHistory = useCallback(() => {
         setHistory([]);
+    }, []);
+
+    // New custom templates go to the front (newest first), same ordering
+    // CUSTOM_TEMPLATE_LIMIT/parseCustomTemplates assume when capping.
+    const addCustomTemplate = useCallback((template) => {
+        setCustomTemplates((prev) => [template, ...prev].slice(0, CUSTOM_TEMPLATE_LIMIT));
+    }, []);
+
+    const removeCustomTemplate = useCallback((id) => {
+        setCustomTemplates((prev) => prev.filter((t) => t.id !== id));
     }, []);
 
     const removeHistoryEntry = useCallback((gameIdToRemove) => {
@@ -147,6 +186,7 @@ export function GameProvider({ children }) {
             templateId,
             answers,
             history,
+            customTemplates,
             ready,
             setAnswer,
             startGame,
@@ -156,12 +196,16 @@ export function GameProvider({ children }) {
             clearHistory,
             removeHistoryEntry,
             remixGame,
+            lookupTemplate,
+            addCustomTemplate,
+            removeCustomTemplate,
         }),
         [
             gameId,
             templateId,
             answers,
             history,
+            customTemplates,
             ready,
             setAnswer,
             startGame,
@@ -171,6 +215,9 @@ export function GameProvider({ children }) {
             clearHistory,
             removeHistoryEntry,
             remixGame,
+            lookupTemplate,
+            addCustomTemplate,
+            removeCustomTemplate,
         ]
     );
 
